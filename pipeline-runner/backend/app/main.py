@@ -82,6 +82,9 @@ ROUND2_WRITER_MODEL = (
 # endpoints (create session, retrieve session) don't justify a new
 # dependency when httpx is already required.
 STRIPE_SECRET_KEY = (os.getenv("STRIPE_SECRET_KEY") or "").strip()
+# Internal promotion that may authorize the specifically configured complete
+# zero-euro DK/SE Stripe checkout. Empty means this exception is disabled.
+INTERNATIONAL_TEST_PROMOTION_ID = (os.getenv("INTERNATIONAL_TEST_PROMOTION_ID") or "").strip()
 EXTRA_ROUND_PRICE_CENTS = int(os.getenv("EXTRA_ROUND_PRICE_CENTS") or 500)
 _STRIPE_API = "https://api.stripe.com/v1"
 
@@ -158,6 +161,29 @@ def _is_valuation_session(session: dict) -> bool:
         if price.get("id") in VALUATION_PRICE_IDS:
             return True
     return False
+
+
+def _is_configured_zero_euro_order(session: dict, country: str) -> bool:
+    """Recognize only the exact server-created internal DK/SE promotion order.
+
+    A present marker is deliberately handled separately by the caller: a
+    malformed or unconfigured marked checkout must never fall back to paid.
+    """
+    metadata = session.get("metadata") or {}
+    promotion_id = INTERNATIONAL_TEST_PROMOTION_ID
+    return bool(
+        promotion_id
+        and country in {"DK", "SE"}
+        and metadata.get("internalTestPromotion") == promotion_id
+        and metadata.get("product") == VALUATION_PRODUCT_TAG
+        and session.get("mode") == "payment"
+        and session.get("status") == "complete"
+        and session.get("currency") == "eur"
+        and session.get("amount_subtotal") == 7900
+        and session.get("amount_total") == 0
+        and (session.get("total_details") or {}).get("amount_discount") == 7900
+        and session.get("payment_status") in {"no_payment_required", "paid"}
+    )
 
 
 # Paths a capped expert key (`exp_`) may reach. DENY-BY-DEFAULT: everything not
@@ -2011,12 +2037,19 @@ async def public_checkout_generate(body: CheckoutGenerateIn, request: Request):
             )
         except httpx.HTTPStatusError:
             raise HTTPException(402, "Maksua ei voitu vahvistaa.")
-        if session.get("payment_status") != "paid":
+        metadata = session.get("metadata") or {}
+        marked_internal_promotion = "internalTestPromotion" in metadata
+        zero_euro_order = False
+        if marked_internal_promotion:
+            zero_euro_order = _is_configured_zero_euro_order(session, body.country)
+            if not zero_euro_order:
+                raise HTTPException(402, "Maksua ei voitu vahvistaa.")
+        elif session.get("payment_status") != "paid":
             raise HTTPException(402, "Maksua ei voitu vahvistaa.")
         # Paid, but paid for WHAT? Every product in the Stripe account produces
         # paid sessions, and this endpoint is unauthenticated — "paid" alone let
         # a luottoriskit.fi credit-report purchase start an arvonmääritys run.
-        if not _is_valuation_session(session):
+        if not (zero_euro_order or _is_valuation_session(session)):
             print(
                 "checkout-generate: refusing session "
                 f"{body.stripe_session_id[:20]} — paid, but not an arvonmääritys "

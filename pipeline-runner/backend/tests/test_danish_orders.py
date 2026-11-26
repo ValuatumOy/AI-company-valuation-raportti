@@ -186,6 +186,94 @@ def test_paid_danish_identity_idempotency_and_source_binding(monkeypatch):
     assert len(starts) == 1  # Duplicate webhook/page reload never starts another paid Danish run.
 
 
+@pytest.mark.parametrize("payment_status", ["no_payment_required", "paid"])
+def test_configured_zero_euro_international_promotion_fulfills_complete_danish_order(monkeypatch, payment_status):
+    _enabled(monkeypatch)
+    monkeypatch.setattr(main, "INTERNATIONAL_TEST_PROMOTION_ID", "promo_internal_test")
+    starts = []
+    monkeypatch.setattr(main, "_start_bg", lambda *args, **kwargs: starts.append((args, kwargs)) or True)
+    metadata = {"internalTestPromotion": "promo_internal_test", "product": main.VALUATION_PRODUCT_TAG,
+                "country": "DK", "reportLanguage": "en", "reportCurrency": "EUR",
+                "companyCode": "24256790K", "businessId": "24256790", "fid": "349862",
+                "customerEmail": "paid-owner@example.com", "forecast": "true"}
+    session = {"mode": "payment", "status": "complete", "currency": "eur",
+               "amount_subtotal": 7900, "amount_total": 0,
+               "total_details": {"amount_discount": 7900},
+               "payment_status": payment_status, "metadata": metadata}
+
+    async def retrieved(*args, **kwargs):
+        return session
+    async def search(*args, **kwargs):
+        return [_candidate()]
+    async def readiness(*args, **kwargs):
+        return {"eligible": True, "currency": "EUR", "reason": None}
+    monkeypatch.setattr(main, "_stripe_get_checkout_session", retrieved)
+    monkeypatch.setattr(valuatum, "search_company", search)
+    monkeypatch.setattr(valuatum, "company_readiness", readiness)
+    body = {"business_id": "24256790", "fid": 349862, "company_name": "Forged name ignored",
+            "email": "forged@example.com", "country": "DK", "report_language": "en",
+            "stripe_session_id": f"cs_zero_euro_internal_{payment_status}"}
+
+    response = TestClient(main.app).post("/api/public/checkout-generate", json=body)
+    assert response.status_code == 200, response.text
+    run = store.get_run(response.json()["run_id"])
+    assert run["params"]["country_code"] == "DK"
+    assert run["params"]["source_currency"] == "EUR"
+    assert run["params"]["delivery_email"] == "paid-owner@example.com"
+    assert len(starts) == 1
+
+
+@pytest.mark.parametrize("change", [
+    {"amount_total": 1}, {"amount_total": 1, "payment_status": "paid"},
+    {"amount_subtotal": 7800},
+    {"total_details": {"amount_discount": 7899}}, {"currency": "dkk"},
+    {"mode": "subscription"}, {"status": "open"},
+    {"payment_status": "unpaid"}, {"payment_status": "processing"},
+    {"metadata": {"internalTestPromotion": "other", "product": main.VALUATION_PRODUCT_TAG,
+                   "country": "DK", "reportLanguage": "en", "reportCurrency": "EUR",
+                   "businessId": "24256790", "fid": "349862"}},
+])
+def test_marked_zero_euro_checkout_requires_exact_configured_contract(monkeypatch, change):
+    _enabled(monkeypatch)
+    monkeypatch.setattr(main, "INTERNATIONAL_TEST_PROMOTION_ID", "promo_internal_test")
+    session = {"mode": "payment", "status": "complete", "currency": "eur",
+               "amount_subtotal": 7900, "amount_total": 0,
+               "total_details": {"amount_discount": 7900},
+               "payment_status": "no_payment_required",
+               "metadata": {"internalTestPromotion": "promo_internal_test",
+                            "product": main.VALUATION_PRODUCT_TAG, "country": "DK",
+                            "reportLanguage": "en", "reportCurrency": "EUR",
+                            "businessId": "24256790", "fid": "349862"}}
+    session.update(change)
+
+    async def retrieved(*args, **kwargs):
+        return session
+    monkeypatch.setattr(main, "_stripe_get_checkout_session", retrieved)
+    response = TestClient(main.app).post("/api/public/checkout-generate", json={
+        "business_id": "24256790", "fid": 349862, "company_name": "Novo Nordisk A/S",
+        "email": "buyer@example.com",
+        "country": "DK", "report_language": "en", "stripe_session_id": "cs_zero_euro_invalid"})
+    assert response.status_code == 402
+
+
+def test_marked_zero_euro_checkout_requires_environment_opt_in(monkeypatch):
+    _enabled(monkeypatch)
+    monkeypatch.setattr(main, "INTERNATIONAL_TEST_PROMOTION_ID", "")
+    async def retrieved(*args, **kwargs):
+        return {"mode": "payment", "status": "complete", "currency": "eur",
+                "amount_subtotal": 7900, "amount_total": 0,
+                "total_details": {"amount_discount": 7900},
+                "payment_status": "no_payment_required",
+                "metadata": {"internalTestPromotion": "promo_internal_test",
+                             "product": main.VALUATION_PRODUCT_TAG}}
+    monkeypatch.setattr(main, "_stripe_get_checkout_session", retrieved)
+    response = TestClient(main.app).post("/api/public/checkout-generate", json={
+        "business_id": "24256790", "company_name": "Novo Nordisk A/S",
+        "email": "buyer@example.com", "country": "DK",
+        "stripe_session_id": "cs_zero_euro_unconfigured"})
+    assert response.status_code == 402
+
+
 def test_forecast_prompt_keeps_source_currency_and_million_scale():
     prompt = forecast_interpret._prompt("Increase revenue by 10%", {"years": [2026], "net_sales": [5300]},
                                         currency="DKK", language="en")
