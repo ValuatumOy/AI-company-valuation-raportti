@@ -123,7 +123,8 @@ def test_parameter_only_years_before_the_first_statement_are_dropped():
     assert payload["unit"] == "tSEK" and payload["meta"]["business_id"] == "556983-9805"
 
 
-def test_paid_swedish_checkout_binds_the_swedish_source(monkeypatch):
+@pytest.mark.parametrize("zero_euro", [False, True])
+def test_paid_swedish_checkout_binds_the_swedish_source(monkeypatch, zero_euro):
     _enabled(monkeypatch)
     seed.ensure_seeded()
     starts = []
@@ -131,8 +132,15 @@ def test_paid_swedish_checkout_binds_the_swedish_source(monkeypatch):
     metadata = {"product": main.VALUATION_PRODUCT_TAG, "country": "SE", "reportLanguage": "en",
                 "reportCurrency": "SEK", "companyCode": "556983-9805", "businessId": "556983-9805",
                 "fid": "52623", "customerEmail": "paid-owner@example.com", "forecast": "true"}
+    payment = {"payment_status": "paid"}
+    if zero_euro:
+        monkeypatch.setattr(main, "INTERNATIONAL_TEST_PROMOTION_ID", "promo_internal_test")
+        metadata["internalTestPromotion"] = "promo_internal_test"
+        payment = {"mode": "payment", "status": "complete", "currency": "eur", "amount_subtotal": 7900,
+                   "amount_total": 0, "total_details": {"amount_discount": 7900},
+                   "payment_status": "no_payment_required"}
     async def paid(*args, **kwargs):
-        return {"payment_status": "paid", "metadata": metadata}
+        return {**payment, "metadata": metadata}
     async def search(query, country="FI"):
         assert query == "556983-9805" and country == "SE"
         return [{"fid": 52623, "company_name": "Husqvarna Stockholm Aktiebolag",
@@ -146,7 +154,7 @@ def test_paid_swedish_checkout_binds_the_swedish_source(monkeypatch):
     monkeypatch.setattr(valuatum, "company_readiness", readiness)
     body = {"business_id": "556983-9805", "fid": 52623, "company_name": "Forged name ignored",
             "email": "forged@example.com", "country": "SE", "report_language": "en",
-            "stripe_session_id": "cs_swedish_automatic_test"}
+            "stripe_session_id": f"cs_swedish_automatic_test_{zero_euro}"}
     client = TestClient(main.app)
     for key, value in [("business_id", "556570-0845"), ("fid", 999), ("country", "DK")]:
         assert client.post("/api/public/checkout-generate", json={**body, key: value}).status_code in (409, 503)
