@@ -25,8 +25,8 @@ source and gates. The order countries and their rules live in
 - Currency is SEK only.
 - Most Swedish models carry no estimates until generated (flat forecasts and no
   cashflows). `GET /api/public/company-readiness?country=SE` therefore runs
-  estimate generation on the selected model before checking it, which takes
-  about 40 seconds. `checkout-generate` rechecks without generating again;
+  estimate generation on the selected model before checking it, as for Denmark,
+  which takes 40 to 100 seconds. `checkout-generate` rechecks without generating again;
   stage 0 generates once more before export, as for every order.
 - Years before the first filed statement hold only valuation parameters (beta,
   WACC). The exporter drops them for all source-verified countries, so reports

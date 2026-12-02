@@ -30,9 +30,10 @@ No paid report or estimate/import call was used to verify this implementation.
 - Before creating Stripe Checkout, call
   `GET /api/public/company-readiness?country=DK&fid=349862&code=24256790`.
   It returns only eligibility, trusted name/source code/FID, actual year,
-  forecast years, native currency/unit and a reason. It reads existing source
-  data, never invokes estimate generation/import. No incomplete company should
-  be charged. Report currency must come from this response; there is no FX conversion.
+  forecast years, native currency/unit and a reason. It generates estimates on
+  the selected model first, at most once an hour per model, because most Danish
+  models carry none until generated (JYSK fid 133268 became eligible this way on
+  2026-12-02). It never imports edits. No incomplete company should be charged. Report currency must come from this response; there is no FX conversion.
 - Verified Stripe metadata: `product='arvonmaaritys_ai_raportti'`, `country='DK'`,
   `businessId` (eight-digit CVR), `companyCode` (exact source code, possibly `K`),
   `fid`, `companyName`, `reportLanguage='en'`, `reportCurrency` (`DKK` or `EUR`),
@@ -45,7 +46,8 @@ No paid report or estimate/import call was used to verify this implementation.
 Full source forecasts, DCF/EVA series and a source equity bridge are required.
 Automatic exports verify the operating/free/FCFF cashflow chain before writing
 the report. Capex sign is normalized only when the source cashflows prove which
-sign reconciles, otherwise eligibility fails. Existing manual demo preparation
+sign reconciles, otherwise eligibility fails. Missing capex counts as zero, as it
+does in the source, and the cashflows must still reconcile. Existing manual demo preparation
 is separate and remains available without claiming automatic eligibility.
 
 Forecast API `edits[].value` is **millions of source currency**; the report and
@@ -63,8 +65,9 @@ recalculated, base model unchanged and readiness passed. This satisfies
 
 ## Known source limits (2026-10-14)
 
-The production JYSK model resolves but its stored estimates lack complete EBIT
-and DCF cashflow series. It must fail eligibility; the more complete Upcloud test
+The production JYSK model resolved but its stored estimates lacked complete EBIT
+and DCF cashflow series until they were generated on 2026-12-02. A model whose
+series stay incomplete must fail eligibility; the more complete Upcloud test
 snapshot is not an acceptable production substitute. Novo Nordisk and Vestas
 have different coverage, and Vestas is denominated in EUR. Source lookup alone
 does not establish paid-order readiness. Production forecast generation/import

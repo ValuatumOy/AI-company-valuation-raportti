@@ -64,7 +64,7 @@ MONITOR_PATH = "/api/monitor/summary"
 _MONITOR_TOKEN = (os.getenv("MONITOR_TOKEN") or "").strip()
 
 # Bump on deploy to confirm which build is live (surfaced in /api/health).
-BUILD = "2026-11-26-hydrogen-research"
+BUILD = "2026-12-02-readiness-fix"
 
 # Round-2 refinement writer. Same model as round 1 (the stage's own
 # `openai/gpt-6.2-sol`) — a refinement has to preserve the previous report
@@ -467,9 +467,11 @@ _RATE_RULES = {
     # Cheap LLM interpretation call. This does not consume a report credit or
     # import anything, but a runaway preview loop should still be bounded.
     "forecast_preview": (20, 60.0),
-    # Public pre-checkout check that generates source estimates (Sweden): a write
-    # of about 40 s per call, so far tighter than search.
-    "source_check": (10, 3600.0),
+    # Public pre-checkout check that generates source estimates: a write of 20–100 s
+    # per call, so far tighter than search. Server-to-server like "checkout": every
+    # buyer shares the client site's Vercel egress IP, so 10 an hour was site-wide.
+    # Checks of a model generated within the hour do not count.
+    "source_check": (60, 3600.0),
 }
 
 
@@ -517,6 +519,10 @@ async def company_search_public(q: str, request: Request, country: str = "FI"):
         candidates = await valuatum.search_company(q, **_source(country))
     except httpx.HTTPStatusError as e:
         raise HTTPException(e.response.status_code, e.response.text[:500])
+    except httpx.TimeoutException:
+        raise HTTPException(504, "The source did not answer in time; use a longer name or the company code")
+    except httpx.HTTPError:
+        raise HTTPException(502, "The source could not be reached")
     except RuntimeError as e:
         raise HTTPException(500, str(e))
     by_company: dict[str, list[dict]] = {}
@@ -572,7 +578,7 @@ async def public_company_readiness(request: Request, country: str, fid: int, cod
     if country not in ORDER_COUNTRIES:
         raise HTTPException(422, "This readiness check supports countries DK and SE")
     _require_order_checkout(country)
-    generate = ORDER_COUNTRIES[country]["generate_on_check"]
+    generate = ORDER_COUNTRIES[country]["generate_on_check"] and not valuatum.estimates_fresh(country, fid)
     if not _rate_ok("source_check" if generate else "search", _client_ip(request)):
         raise HTTPException(429, "Too many source checks; try again shortly")
     try:

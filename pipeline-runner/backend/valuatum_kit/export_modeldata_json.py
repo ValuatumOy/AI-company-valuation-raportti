@@ -704,8 +704,14 @@ def _verify_danish_cashflows(payload, data_map):
         other = value("other_items_fcf")
         other = 0 if other is None else other
         fcff = value("fcff")
-        if not all(finite(v) for v in (operating, capex, free, liability, other, fcff)):
-            raise ValueError(f"Complete source cashflow reconciliation is missing for {year}")
+        # A company without fixed assets has no capex; the source then sums it as zero.
+        # The reconciliation below still has to prove that.
+        capex = 0 if capex is None else capex
+        fields = {"operating cashflow": operating, "capex": capex, "free operating cashflow": free,
+                  "long-term liabilities change": liability, "other items": other, "free cashflow to firm": fcff}
+        missing = [name for name, v in fields.items() if not finite(v)]
+        if missing:
+            raise ValueError(f"Complete source cashflow reconciliation is missing for {year}: {', '.join(missing)}")
         tolerance = max(1, abs(free) * 0.00001)
         matched = False
         source_row = data_map.get(str(year)) or {}

@@ -477,6 +477,11 @@ async def export_stream(
 _GENERATED: dict[tuple[str, int], float] = {}
 
 
+def estimates_fresh(country: str, fid: int) -> bool:
+    """One generation per model per hour is enough."""
+    return time.monotonic() - _GENERATED.get((country, fid), -3600.0) < 3600.0
+
+
 async def company_readiness(country: str, fid: int, code: str, generate: bool = False) -> dict:
     """Check the source model before checkout. Never imports edits; generates
     estimates only when asked, for sources whose models carry none until then."""
@@ -495,9 +500,9 @@ async def company_readiness(country: str, fid: int, code: str, generate: bool = 
         return {**result, "reason": f"Followed model does not belong to the selected {name} company"}
     if not isinstance(candidate.get("company_name"), str) or not candidate["company_name"].strip():
         return {**result, "reason": f"{name} source company name is missing"}
-    # The customer's notice confirmation re-runs this check; one generation per hour is enough.
+    # The customer's notice confirmation re-runs this check.
     # ponytail: in-process memo, single-instance deploy.
-    if generate and time.monotonic() - _GENERATED.get((country, fid), -3600.0) >= 3600.0:
+    if generate and not estimates_fresh(country, fid):
         await estimate_trigger.trigger_and_wait(fid, country=country)
         _GENERATED[(country, fid)] = time.monotonic()
     var_poses = fetcher.build_var_poses(9, 10)

@@ -33,7 +33,7 @@ READ_ONLY_SOURCES = ("PDF",)
 # the pre-checkout readiness check generates them first.
 ORDER_COUNTRIES = {
     "DK": {"code": r"\d{8}K?", "id": "an exact eight-digit CVR", "currencies": ("DKK", "EUR"),
-           "generate_on_check": False},
+           "generate_on_check": True},
     "SE": {"code": r"\d{6}-\d{4}", "id": "an exact organisation number", "currencies": ("SEK",),
            "generate_on_check": True},
 }

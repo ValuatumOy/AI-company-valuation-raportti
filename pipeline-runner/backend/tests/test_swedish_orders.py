@@ -1,6 +1,7 @@
 """Swedish automatic orders: own source, organisation-number identity, SEK end to end."""
 import asyncio
 import json
+import time
 from pathlib import Path
 
 import httpx
@@ -201,13 +202,43 @@ def test_paid_swedish_run_exports_from_the_swedish_source(monkeypatch):
     assert data["unit"] == "tSEK" and data["actuals"]["years"] == [2024, 2025]
 
 
-def test_estimate_generating_source_check_has_its_own_tight_limit(monkeypatch):
+def test_only_checks_that_generate_estimates_use_the_tight_limit(monkeypatch):
     _enabled(monkeypatch)
+    monkeypatch.setattr(valuatum, "_GENERATED", {})
+    generated = []
     async def readiness(country, fid, code, generate=False):
-        assert generate is True
+        generated.append(generate)
         return {"eligible": True}
     monkeypatch.setattr(valuatum, "company_readiness", readiness)
     client = TestClient(main.app)
     query = {"country": "SE", "fid": 52623, "code": "556983-9805"}
-    statuses = [client.get("/api/public/company-readiness", params=query).status_code for _ in range(11)]
-    assert statuses == [200] * 10 + [429]
+    check = lambda: client.get("/api/public/company-readiness", params=query).status_code
+    assert [check() for _ in range(61)] == [200] * 60 + [429]
+    valuatum._GENERATED[("SE", 52623)] = time.monotonic()
+    assert check() == 200
+    assert generated == [True] * 60 + [False]
+
+
+def test_companies_without_capex_are_eligible_only_when_the_cashflows_prove_it():
+    source = _model()
+    for year in range(2026, 2036):
+        row = source["dataMap"][str(year)]
+        row.pop("gross_cap_expenditure_nega")
+        row.update(free_operating_cash_flow=3, free_cash_flow_to_firm=3)
+    build = lambda: exporter.build_payload(source, [], report_language="en", country_code="SE",
+                                           source_currency="SEK", verify_cashflows=True)
+    assert build()["valuation_engine"]["dcf"]["gross_capex"] == [0] * 10
+    source["dataMap"]["2028"].update(free_operating_cash_flow=2, free_cash_flow_to_firm=2)
+    with pytest.raises(ValueError, match="do not reconcile for 2028"):
+        build()
+    source["dataMap"]["2026"].pop("operating_cash_flow")
+    with pytest.raises(ValueError, match="missing for 2026: operating cashflow$"):
+        build()
+
+
+def test_slow_source_search_is_reported_as_a_timeout(monkeypatch):
+    _enabled(monkeypatch)
+    async def search(*args, **kwargs):
+        raise httpx.ReadTimeout("slow source")
+    monkeypatch.setattr(valuatum, "search_company", search)
+    assert TestClient(main.app).get("/api/public/company-search", params={"q": "Bygg", "country": "SE"}).status_code == 504

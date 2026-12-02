@@ -6,7 +6,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from app import main, seed, store, valuatum, forecast_interpret, email_delivery, forecast_import
+from app import estimate_trigger, main, seed, store, valuatum, forecast_interpret, email_delivery, forecast_import
 from valuatum_kit import config, export_modeldata_json as exporter
 
 
@@ -107,6 +107,26 @@ def test_readiness_uses_readonly_source_and_reconciles_signs(monkeypatch, curren
     source["dataMap"]["2026"]["free_operating_cash_flow"] = 999
     with pytest.raises(ValueError, match="do not reconcile"):
         exporter.build_payload(source, country_code="DK", verify_cashflows=True)
+
+
+def test_danish_check_generates_estimates_before_reading_the_model(monkeypatch):
+    _enabled(monkeypatch)
+    monkeypatch.setattr(valuatum, "_GENERATED", {})
+    calls = []
+    async def search(*args, **kwargs):
+        return [_candidate()]
+    async def generate(fid, country="FI"):
+        calls.append(("generate", fid, country))
+    async def data(fids, poses, country="FI"):
+        calls.append(("modeldata", fids[0], country))
+        return {"349862": _model()}
+    monkeypatch.setattr(valuatum, "search_company", search)
+    monkeypatch.setattr(estimate_trigger, "trigger_and_wait", generate)
+    monkeypatch.setattr(valuatum, "modeldata", data)
+    response = TestClient(main.app).get("/api/public/company-readiness",
+                                        params={"country": "DK", "fid": 349862, "code": "24256790"})
+    assert response.status_code == 200 and response.json()["eligible"]
+    assert calls == [("generate", 349862, "DK"), ("modeldata", 349862, "DK")]
 
 
 def test_incomplete_forecasts_never_become_eligible(monkeypatch):
