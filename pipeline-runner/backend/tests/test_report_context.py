@@ -46,7 +46,7 @@ def test_canonical_input_is_copied_without_fx(country, currency):
     assert source == before
 
 
-@pytest.mark.parametrize("params", [{"report_language": "da"}, {"country_code": "GB"},
+@pytest.mark.parametrize("params", [{"report_language": "de"}, {"country_code": "GB"},
                                     {"source_currency": "GBP"}])
 def test_unsupported_context_rejected(params):
     with pytest.raises(ValueError):

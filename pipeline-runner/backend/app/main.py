@@ -1862,7 +1862,7 @@ def _create_generation_run(
     params = {"company_name": company_name}
     if country_code in ORDER_COUNTRIES:
         _require_order_checkout(country_code)
-        params.update(country_code=country_code, report_language="en", source_currency=source_currency)
+        params.update(country_code=country_code, report_language=report_language, source_currency=source_currency)
     if company_code:
         params["company_code"] = company_code
     if industry_text:
@@ -1992,9 +1992,9 @@ def _paid_checkout_identity(body, session):
     if country in ORDER_COUNTRIES:
         _require_order_checkout(country)
         if metadata.get("product") != VALUATION_PRODUCT_TAG or not fid \
-                or language != "en" or metadata.get("reportCurrency") not in ORDER_COUNTRIES[country]["currencies"]:
+                or language not in ORDER_COUNTRIES[country]["languages"] or metadata.get("reportCurrency") not in ORDER_COUNTRIES[country]["currencies"]:
             raise HTTPException(403, f"{SOURCES[country][2]} checkout requires exact "
-                                     f"{'CVR' if country == 'DK' else 'organisation number'}/FID, English and verified source currency")
+                                     f"{'CVR' if country == 'DK' else 'organisation number'}/FID, a supported report language and verified source currency")
     return {"country": country, "code": normalized[1], "fid": fid,
             "language": language, "email": email,
             "company_name": metadata.get("companyName"),
@@ -2114,7 +2114,7 @@ async def public_checkout_generate(body: CheckoutGenerateIn, request: Request):
             industry_tree=candidate.get("industry_tree"), delivery_email=identity["email"],
             user_input=body.user_input, access_key=key,
             forecast_mode=identity["forecast"],
-            **({"country_code": order_country, "report_language": "en", "source_currency": identity["currency"]} if order_country else {}),
+            **({"country_code": order_country, "report_language": identity["language"], "source_currency": identity["currency"]} if order_country else {}),
         )
         store.create_paid_order(
             candidate.get("company_name") or identity["company_name"], identity["email"], body.user_input, body.stripe_session_id,

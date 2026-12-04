@@ -25,6 +25,60 @@ class ReportLocale:
 
 _locale = ContextVar("report_locale", default=ReportLocale())
 
+# Presentation rules for the report languages other than Finnish. The writer
+# directive, the stage validator and the renderer's prose fix-ups all read the
+# same entry, so what the writer is told and what the parser expects cannot drift.
+LOCALES = {
+    "en": {
+        "name": "English", "scenarios": ("Pessimistic", "Conservative", "Optimistic"),
+        "source": "source", "section": r"sections?", "and": "and", "see": "see section",
+        "bn": "bn", "m": "M", "employee": "employee",
+        "expected": r"expected\s+value",
+        "range": (r"valuation\s+range|equity(?:\s+value)?\s+range|"
+                  r"scenario\s+(?:equity(?:\s+value)?|valuation)\s+range|range\s+of"),
+        "input": "financial statement data", "public_source": "public source",
+        "advice": "investment advi", "conservative": "conservativ",
+        "number_example": "9.5 %, 15,697,433",
+    },
+    "da": {
+        "name": "Danish", "scenarios": ("Pessimistisk", "Konservativ", "Optimistisk"),
+        "source": "kilde", "section": r"afsnit(?:tene)?", "and": "og", "see": "se afsnit",
+        "bn": "mia.", "m": "mio.", "employee": "medarbejder",
+        "expected": r"forvente(?:t|de)\s+værdi(?:en)?",
+        "range": (r"(?:værdiansættelses|værdi|scenarie)interval(?:let)?|"
+                  r"(?:et\s+)?interval\s+(?:på|fra)|spænd(?:et)?\s+(?:på|fra)"),
+        "input": "regnskabsdata", "public_source": "offentlig kilde",
+        "advice": "investeringsrådgivning", "conservative": "konservativ",
+        "number_example": "9,5 %, 15 697 433",
+    },
+    "sv": {
+        "name": "Swedish", "scenarios": ("Pessimistiskt", "Konservativt", "Optimistiskt"),
+        "source": "källa", "section": r"avsnitt(?:en)?", "and": "och", "see": "se avsnitt",
+        "bn": "mdr", "m": "mn", "employee": "anställd",
+        "expected": r"förvänta(?:t|de)\s+värde(?:t)?",
+        "range": (r"värderingsintervall(?:et)?|värdeintervall(?:et)?|scenariointervall(?:et)?|"
+                  r"(?:ett\s+)?intervall\s+(?:på|från)|spann(?:et)?\s+(?:på|från)"),
+        "input": "bokslutsdata", "public_source": "offentlig källa",
+        "advice": "investeringsrådgivning", "conservative": "konservativ",
+        "number_example": "9,5 %, 15 697 433",
+    },
+}
+
+
+def rules(language=None):
+    """The LOCALES entry of a non-Finnish report language, else None."""
+    return LOCALES.get(language or current().language)
+
+
+def foreign():
+    """Not a Finnish-language report: non-Finnish wording rules apply."""
+    return current().language != "fi"
+
+
+def decimal_comma():
+    """Space thousands and a decimal comma (Finnish, Danish, Swedish)."""
+    return current().language != "en"
+
 
 def current():
     return _locale.get()
@@ -71,11 +125,12 @@ def localized_input(index=0):
 def money_scale(value):
     ctx = current()
     amount = abs(value or 0)
+    words = rules() or LOCALES["en"]
     if amount >= 1_000_000:
-        label = "mrd. €" if ctx.language == "fi" and ctx.currency == "EUR" else "bn " + ctx.currency
+        label = "mrd. €" if ctx.language == "fi" and ctx.currency == "EUR" else f"{words['bn']} {ctx.currency}"
         return 1_000_000.0, label, 2
     if amount >= 10_000:
-        label = "M€" if ctx.language == "fi" and ctx.currency == "EUR" else "M " + ctx.currency
+        label = "M€" if ctx.language == "fi" and ctx.currency == "EUR" else f"{words['m']} {ctx.currency}"
         return 1_000.0, label, 1
     return 1.0, ctx.unit, 0
 
@@ -83,7 +138,7 @@ def money_scale(value):
 def number(value, decimals=0):
     if value is None:
         return "–"
-    if current().language == "en":
+    if not decimal_comma():
         return f"{value:,.{decimals}f}"
     sign = "-" if value < 0 else ""
     whole = f"{abs(value):,.{decimals}f}"
@@ -93,14 +148,24 @@ def number(value, decimals=0):
 def t(text):
     """Translate authored presentation literals, never source company/prose fields."""
     ctx = current()
-    out = EN.get(text, text) if ctx.language == "en" else text
+    if ctx.language != "fi":
+        # Danish and Swedish carry the English key set; a missing entry falls
+        # back to English, never to the Finnish literal.
+        table = {"en": EN, "da": DA, "sv": SV}[ctx.language]
+        out = table.get(text, EN.get(text, text))
+    else:
+        out = text
     if ctx.country != "FI":
-        label = {"DK": "CVR", "SE": "Org. no.", "NO": "Org. no."}.get(ctx.country, "Company identifier")
+        labels = {"DK": "CVR", "SE": "Org. no.", "NO": "Org. no."}
+        label = {"da": {"DK": "CVR-nr."}, "sv": {"SE": "Org.nr"}}.get(ctx.language, {}).get(ctx.country) \
+            or labels.get(ctx.country, "Company identifier")
         out = out.replace("Business ID", label).replace("Y-tunnus", "Yhtiön tunniste")
     out = out.replace("tEUR", ctx.unit)
-    if ctx.currency != "EUR" or ctx.language == "en":
-        out = out.replace("mrd. €", "bn " + ctx.currency).replace("M€", "M " + ctx.currency)
-        out = out.replace("€/henkilö", ctx.currency + "/henkilö").replace("EUR/employee", ctx.currency + "/employee")
+    if ctx.currency != "EUR" or ctx.language != "fi":
+        words = rules() or LOCALES["en"]
+        out = out.replace("mrd. €", f"{words['bn']} {ctx.currency}").replace("M€", f"{words['m']} {ctx.currency}")
+        out = out.replace("€/henkilö", ctx.currency + "/henkilö")
+        out = out.replace(f"EUR/{words['employee']}", f"{ctx.currency}/{words['employee']}")
     return out
 
 
@@ -112,7 +177,8 @@ def validate_report_units(report, currency=None):
     currency = currency or current().currency
     checked = set(_CHECKED_CURRENCIES) | {currency}
     names = "|".join(sorted(checked))
-    pattern = re.compile(rf"\b(?:t|M\s*|bn\s*)({names})\b|\b({names})/employee\b|(?P<euro>€)", re.I)
+    pattern = re.compile(rf"\b(?:t|M\s*|bn\s*|mia\.\s*|mio\.\s*|mdr\s*|mn\s*)({names})\b"
+                         rf"|\b({names})/(?:employee|medarbejder|anställd)\b|(?P<euro>€)", re.I)
 
     def check(value, path="report"):
         if isinstance(value, dict):
@@ -469,3 +535,11 @@ EN = {
     "Skenaariovertailu": "Scenario comparison",
     "Laskelmasta puuttuu vuosittainen vapaa kassavirta tai sen nykyarvo, joten vuosittaista FCFF-erittelyä ei voitu esittää.": "The calculation has no annual free cash flow or present value series, so an annual FCFF breakdown could not be shown."
 }
+
+
+from .report_i18n_nordic import DA, SV, LITERALS  # noqa: E402
+
+
+def tx(text):
+    """An inline English report literal in the report language."""
+    return LITERALS.get(current().language, {}).get(text, text)

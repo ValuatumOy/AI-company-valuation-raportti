@@ -49,7 +49,7 @@ def _current_rows(forecast: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _prompt(text: str, forecast: dict[str, Any], *, currency="EUR", language="fi") -> str:
     current = _current_rows(forecast)
-    if language == "en":
+    if language != "fi":
         current = [{"varname": row["varname"], "year": row["year"],
                     "current_value_millions": row["current_value_meur"]} for row in current]
         return f"""Interpret the user's forecast edit request as JSON.
@@ -173,7 +173,7 @@ def magnitude_notes(forecast: dict[str, Any], edits: list[Any], *, currency="EUR
             continue
         if math.isclose(old, 0.0, abs_tol=1e-12):
             if not math.isclose(value, 0.0, abs_tol=1e-12):
-                if language == "en":
+                if language != "fi":
                     notes.append(f"{varname} {year}: the current value is zero; check the proposed magnitude.")
                     continue
                 notes.append(
@@ -183,7 +183,7 @@ def magnitude_notes(forecast: dict[str, Any], edits: list[Any], *, currency="EUR
             continue
         ratio = abs(value) / abs(old)
         if ratio > 10 or ratio < 0.1:
-            if language == "en":
+            if language != "fi":
                 notes.append(f"{varname} {year}: the proposal differs by more than a factor of ten. Check millions versus t{currency}.")
                 continue
             notes.append(

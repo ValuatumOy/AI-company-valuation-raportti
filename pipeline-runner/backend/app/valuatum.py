@@ -384,8 +384,8 @@ async def export_stream(
     if spec:
         try:
             require_country_orders(country_code)
-            if report_language != "en" or not re.fullmatch(spec["code"], company_code_override or ""):
-                raise ValueError(f"{SOURCES[country_code][2]} exports require English and {spec['id']}")
+            if report_language not in spec["languages"] or not re.fullmatch(spec["code"], company_code_override or ""):
+                raise ValueError(f"{SOURCES[country_code][2]} exports require a supported report language and {spec['id']}")
         except ValueError as exc:
             yield {"step": "error", "message": str(exc)}
             return

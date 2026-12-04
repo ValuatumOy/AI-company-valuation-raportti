@@ -6,7 +6,7 @@ The report should not double-count DCF and EVA as two independent weighted
 methods in that case.
 """
 from . import fiscal_periods
-from .report_i18n import t as _t, tf as _tf, localized_input, current, number, money_scale
+from .report_i18n import t as _t, tf as _tf, tx as _tx, foreign, localized_input, current, number, money_scale
 
 
 def _is_num(x):
@@ -191,7 +191,7 @@ def _normalize_scoring(scoring, value, source_eva=None, independent=False):
 
     for m in dcf_rows:
         m["method"] = "DCF"
-        m["status"] = "accepted" if current().language == "en" else "hyväksytty"
+        m["status"] = _tx("accepted") if foreign() else "hyväksytty"
         m["value_teur"] = value
         m["rationale"] = (
             _t('Päämenetelmä: vapaat kassavirrat ja terminaaliarvo Valuatumin DCF-laskelmasta.')
@@ -199,7 +199,7 @@ def _normalize_scoring(scoring, value, source_eva=None, independent=False):
 
     for m in eva_rows:
         m["method"] = "EVA"
-        m["status"] = "reference" if current().language == "en" else "viite"
+        m["status"] = _tx("reference") if foreign() else "viite"
         m["weight_pct"] = 0
         m["value_teur"] = source_eva if independent else value
         m["rationale"] = (
@@ -226,7 +226,7 @@ def _normalize_scoring(scoring, value, source_eva=None, independent=False):
         if mv is not None and mw is not None:
             weighted += mv * mw / 100.0
     scoring["weighted_base_case_teur"] = round(weighted, 2)
-    scoring["weights_source"] = _t("DCF on ensisijainen; EVA on lähdemallin vertailuarvo.") if independent else ("DCF/EVA equivalence" if current().language == "en" else "DCF/EVA ekvivalenssi")
+    scoring["weights_source"] = _t("DCF on ensisijainen; EVA on lähdemallin vertailuarvo.") if independent else (_tx("DCF/EVA equivalence") if foreign() else "DCF/EVA ekvivalenssi")
     return scoring
 
 
@@ -516,7 +516,7 @@ def _eva_year_blocks(input_data):
     term = cum0 - sum(disc) if _is_num(cum0) else None
     has_t = _is_num(term)
     divisor, unit, decimals = 1.0, current().unit, 0
-    if current().country != "FI" and current().language == "en":
+    if current().country != "FI" and foreign():
         magnitude = max([abs(v) for vals in rows_in.values() for v in vals]
                         + [abs(v) for v in (cum0, eva.get("invested_capital")) if _is_num(v)], default=0)
         if magnitude >= 1_000_000:

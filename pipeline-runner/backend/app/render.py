@@ -9,7 +9,8 @@ tokens ([input_data] etc.) are sanitised out — the reader never sees them.
 PDF is produced with the already-installed headless Chromium (new-headless mode,
 which supports CSS @page margin boxes, so page numbers are pure CSS).
 """
-from .report_i18n import t as _t, tf as _tf, localized_input, current, number, money_scale, validate_report_units
+from .report_i18n import (t as _t, tf as _tf, tx as _tx, localized_input, current, number, money_scale,
+                          validate_report_units, rules, foreign, decimal_comma, LOCALES)
 import html
 import math
 import os
@@ -163,8 +164,8 @@ def _defloor(s):
 def _enrichment_phrase(m) -> str:
     """Reader-facing name for the writer's own input block, in the case the
     writer already used."""
-    if current().language == "en":
-        return "public source"
+    if foreign():
+        return rules()["public_source"]
     compound = m.group(2)
     if compound is not None:          # "[enrichment]-aineiston" -> keep its ending
         return f"lähdeaineisto{compound}"
@@ -183,14 +184,18 @@ def _clean(s):
     s = _CITE_TAG.sub("", s)
     s = _VAR_RE.sub("", s)
     s = _PLACEHOLDER_RE.sub("", s)
-    s = _INPUT_TOK.sub(lambda m: "financial statement data" if current().language == "en" else "tilinpäätösdata" + m.group(1), s)
+    s = _INPUT_TOK.sub(lambda m: rules()["input"] if foreign() else "tilinpäätösdata" + m.group(1), s)
     s = _ENRICH_TOK.sub(_enrichment_phrase, s)
     # English prose and headings use these words naturally ("BUSINESS PROFILE");
     # only rewrite raw field names there.
-    en = current().language == "en"
+    en = foreign()
     for pat, repl in _SCHEMA_TOKENS:
         s = pat.sub(lambda m, r=_t(repl): m.group(0) if en and "_" not in m.group(0) else r, s)
-    return _defloor(s) if current().language == "fi" else s
+    # Em dashes between words read as machine-written prose in the non-Finnish reports.
+    return _defloor(s) if current().language == "fi" else _EM_DASH_RE.sub(", ", s)
+
+
+_EM_DASH_RE = re.compile(r"\s+—\s+")
 
 
 def _esc(s):
@@ -215,7 +220,7 @@ _report_scale_ctx: ContextVar[tuple] = ContextVar("_report_scale_ctx",
 # single source of truth for the two numbers the model restates most often
 # and most often gets wrong (2026-08-11 Smartly run).
 _canonical_ctx: ContextVar[dict] = ContextVar("_canonical_ctx", default={})
-_SOURCE_CITE_RE = re.compile(r"\((?:lähde|source):\s*([a-zA-Z0-9][\w.-]*\.[a-zA-Z]{2,})((?:\s*,\s*[^)]*)?)\)")
+_SOURCE_CITE_RE = re.compile(r"\((?:lähde|source|kilde|källa):\s*([a-zA-Z0-9][\w.-]*\.[a-zA-Z]{2,})((?:\s*,\s*[^)]*)?)\)")
 
 
 def _linkify_citation(m):
@@ -274,11 +279,16 @@ def _to_num(x):
         return float(x)
     if isinstance(x, str):
         pattern = (r"[−-]?(?:\d{1,3}(?:,\d{3})+|\d[\d\s  ]*)(?:\.\d+)?"
-                   if current().language == "en" else r"[−-]?\d[\d\s  ]*(?:[.,]\d+)?")
+                   if not decimal_comma() else r"[−-]?\d[\d\s  ]*(?:[.,]\d+)?")
         m = re.search(pattern, x)
+        if m and decimal_comma():
+            # "15,697,433" or Danish "15.697.433": two or more thousand groups are unambiguous.
+            g = re.match(r"[−-]?\d{1,3}([.,])\d{3}(?:\1\d{3})+(?!\d)", x[m.start():])
+            if g:
+                return float(re.sub(r"[.,]", "", g.group(0)).replace("−", "-"))
         if m:
             t = re.sub(r"[\s  ]", "", m.group(0)).replace("−", "-")
-            t = t.replace(",", "") if current().language == "en" else t.replace(",", ".")
+            t = t.replace(",", "") if not decimal_comma() else t.replace(",", ".")
             try:
                 return float(t)
             except ValueError:
@@ -328,7 +338,7 @@ def _report_scale(report, derived):
         if v is not None:
             cand.append(v)
     if not cand:
-        if current().language == "en":
+        if foreign():
             base = _to_num(cover.get("base_case_value"))
             if base is not None:
                 cand.append(base)
@@ -389,7 +399,7 @@ def _display_industry(meta):
     industry embedded in the note; otherwise omit the cover industry.
     """
     meta = meta or {}
-    s = _clean(meta.get("industry_display_en") if current().language == "en" and meta.get("industry_display_en") else meta.get("industry")).strip()
+    s = _clean(meta.get("industry_display_en") if foreign() and meta.get("industry_display_en") else meta.get("industry")).strip()
     if not s:
         return ""
     low = s.lower()
@@ -439,7 +449,7 @@ def _fmt_raw_number(v):
     r = round(float(v), 2)
     if r == int(r):
         return str(int(r))
-    return str(r) if current().language == "en" else str(r).replace(".", ",")
+    return str(r) if not decimal_comma() else str(r).replace(".", ",")
 
 
 def _num_cell(v):
@@ -448,7 +458,7 @@ def _num_cell(v):
     # just the domain (e.g. ytj.fi) as the visible text, but keep it a clickable
     # link to the full source so the reader can verify the claim ("verify me").
     if isinstance(v, str):
-        if current().language == "en" and _SECREF_MARKER_RE.search(v):
+        if foreign() and _SECREF_MARKER_RE.search(v):
             return _inline(v)
         m = _URL_CELL_RE.match(v)
         if m:
@@ -892,7 +902,8 @@ def _conf_pills(level, note="", caption="Arvion luottamustaso"):
     if not level:
         return ""
     lv = str(level).strip().lower()
-    lv = {"low": "matala", "moderate": "kohtalainen", "high": "korkea"}.get(lv, lv)
+    lv = {"low": "matala", "moderate": "kohtalainen", "high": "korkea", "lav": "matala", "moderat": "kohtalainen",
+          "høj": "korkea", "låg": "matala", "måttlig": "kohtalainen", "hög": "korkea"}.get(lv, lv)
     colors = {"matala": C["red"], "kohtalainen": C["limeDeep"], "korkea": C["green"]}
     pills = []
     for L in _CONF_LEVELS:
@@ -1025,10 +1036,11 @@ def _unit_scale(unit):
     normalized = " ".join(unit.split())
     if normalized.upper() == "M€":
         return 1000.0, _t("M€"), 1
-    if normalized.lower().startswith("bn"):
-        return 1_000_000.0, "bn " + current().currency, 2
+    words = rules() or LOCALES["en"]
+    if normalized.lower().startswith(("bn", "mia", "mdr", "mrd")):
+        return 1_000_000.0, f"{words['bn']} {current().currency}", 2
     if normalized.upper().startswith("M"):
-        return 1000.0, "M " + current().currency, 1
+        return 1000.0, f"{words['m']} {current().currency}", 1
     return 1.0, current().unit, 0
 
 
@@ -1041,13 +1053,13 @@ def _unit_num(raw, unit):
 def _restatement_patterns():
     if current().language == "fi":
         return _EV_PHRASE_RE, _RANGE_PHRASE_RE, _EV_SUM_RE
-    number = r"[−-]?(?:\d{1,3}(?:,\d{3})+|\d[\d\s\u00a0\u202f]*)(?:\.\d+)?"
-    currency = re.escape(current().currency)
-    unit = rf"(?:t{currency}|M\s*{currency}|bn\s*{currency})\b"
-    expected = re.compile(rf"(\bexpected\s+value\b[^.;]{{0,70}}?)({number})\s*({unit})", re.I)
+    words = rules()
+    number = (r"[−-]?\d[\d\s\u00a0\u202f]*(?:,\d+)?" if decimal_comma()
+              else r"[−-]?(?:\d{1,3}(?:,\d{3})+|\d[\d\s\u00a0\u202f]*)(?:\.\d+)?")
+    unit = rf"(?:{_money_unit_alternatives()})\b"
+    expected = re.compile(rf"(\b(?:{words['expected']})\b[^.;]{{0,70}}?)({number})\s*({unit})", re.I)
     value_range = re.compile(
-        rf"(?P<prefix>\b(?:valuation\s+range|equity(?:\s+value)?\s+range|"
-        rf"scenario\s+(?:equity(?:\s+value)?|valuation)\s+range|range\s+of)\b[^.;]{{0,50}}?)"
+        rf"(?P<prefix>\b(?:{words['range']})\b[^.;]{{0,50}}?)"
         rf"(?P<low>{number})\s*(?:(?P<low_unit>{unit})\s*)?[–-]\s*"
         rf"(?P<high>{number})\s*(?P<unit>{unit})", re.I)
     term = rf"\d{{1,3}}\s*%\s*[×x*]\s*{number}\s*{unit}"
@@ -1058,10 +1070,13 @@ def _restatement_patterns():
 _OTHER_FINANCIAL_MEASURE_RE = re.compile(
     r"\b(?:peers?|comparables?|competitors?|business[- ]lines?|segments?|revenue|sales|"
     r"turnover|ebit(?:da)?|cash\s+flow|capex|enterprise\s+value|liikevaih\w*|"
-    r"verrok\w*|kilpailij\w*|liiketoiminta[- ]?(?:alue|linj)\w*|yritysarvo\w*)\b", re.I)
+    r"verrok\w*|kilpailij\w*|liiketoiminta[- ]?(?:alue|linj)\w*|yritysarvo\w*|"
+    r"(?:netto)?omsætning\w*|(?:netto)?omsättning\w*|konkurrent\w*|jämförelsebolag\w*|"
+    r"sammenlignelige\s+selskaber|pengestrøm\w*|kassaflöde\w*|virksomhedsværdi\w*|företagsvärde\w*)\b", re.I)
 _EQUITY_VALUE_LABEL_RE = re.compile(
     r"\b(?:equity(?:\s+value)?|owner[- ]?value|valuation|omistaja[- ]?arvo|"
-    r"oman\s+pääoman\s+arvo|osakekannan\s+arvo|arvostus)\b", re.I)
+    r"oman\s+pääoman\s+arvo|osakekannan\s+arvo|arvostus|egenkapitalværdi\w*|aktieværdi\w*|"
+    r"værdiansættelse\w*|aktievärde\w*|eget\s+kapital-värde\w*|värdering\w*)\b", re.I)
 
 
 def _fix_restated_figures(report, canonical):
@@ -1085,7 +1100,7 @@ def _fix_restated_figures(report, canonical):
     ev = canonical.get("expected_value")
     lo, hi = canonical.get("range_low"), canonical.get("range_high")
     notes = []
-    english = current().language == "en"
+    english = foreign()
     expected_pattern, range_pattern, sum_pattern = _restatement_patterns()
     block_text = ""
 
@@ -1135,7 +1150,7 @@ def _fix_restated_figures(report, canonical):
 
     def _sum_sub(m):
         prefix = re.split(r"[.!?;]\s+", block_text[:m.start()])[-1]
-        if not _own_value_context(m) or not re.search(r"\b(?:expected\s+value|odotusarvo)\b", prefix, re.I):
+        if not _own_value_context(m) or not re.search(rf"\b(?:{(rules() or LOCALES['en'])['expected']}|odotusarvo)\b", prefix, re.I):
             return m.group(0)
         unit = m.group(1)
         if ev is None or len(scen) != 3 or any(s.get("prob") is None for s in scen):
@@ -1178,8 +1193,8 @@ def _fix_restated_figures(report, canonical):
                     continue
                 columns = b.get("columns") or []
                 own_scenario_table = (str(sec.get("id")) == "11" and len(columns) == 2
-                                      and str(columns[0]).strip().lower() in {"scenario", "skenaario"}
-                                      and re.fullmatch(r"(?:value|arvo)(?:\s*\([^)]*\))?", str(columns[1]).strip(), re.I))
+                                      and str(columns[0]).strip().lower() in {"scenario", "skenaario", "scenarie"}
+                                      and re.fullmatch(r"(?:value|arvo|værdi|värde)(?:\s*\([^)]*\))?", str(columns[1]).strip(), re.I))
                 for row in b.get("rows") or []:
                     if not isinstance(row, list) or len(row) < 2:
                         continue
@@ -1200,7 +1215,7 @@ def _fix_restated_figures(report, canonical):
                         if not _EQUITY_VALUE_LABEL_RE.search(key + " " + column) and not (own_scenario_table and key in names):
                             continue
                         cell = _short(row[i])
-                        unit_pattern = rf"t{current().currency}|M\s*{current().currency}|bn\s*{current().currency}"
+                        unit_pattern = _money_unit_alternatives()
                         money = re.search(rf"(?P<unit>{unit_pattern})\s*$", cell, re.I) if english else None
                         declared = re.search(unit_pattern, str(columns[i] if i < len(columns) else "") + " " + str(b.get("unit") or ""), re.I) if english else None
                         unit = money.group("unit") if money else declared.group(0) if declared else None
@@ -1266,7 +1281,7 @@ def _canonical_figures(report, derived):
         out["expected_value"] = ev
     if nums and (current().language == "fi" or len(nums) >= 2 and len(nums) == len(vals)):
         out["range_low"], out["range_high"] = min(nums), max(nums)
-    if current().language == "en":
+    if foreign():
         base = _to_num((report.get("cover") or {}).get("base_case_value"))
         if base is not None:
             out["base_case_value"] = base
@@ -1358,17 +1373,17 @@ def _block_metric_cards(b):
         label = _clean(c.get("label")).lower()
         if "luottamustaso" in label or "confidence" in label:
             continue
-        if current().language == "en" and "expected value" in label and _canonical_ctx.get().get("expected_value") is None:
+        if foreign() and re.search(rules()["expected"], label) and _canonical_ctx.get().get("expected_value") is None:
             if _to_num(c.get("value")) is not None:
-                c = {**c, "label": "Conservative base case", "value": _unit_fmt(_canonical_ctx.get().get("base_case_value"), current().unit)} if _canonical_ctx.get().get("base_case_value") is not None else {**c, "value": "Not quantified"}
+                c = {**c, "label": _tx("Conservative base case"), "value": _unit_fmt(_canonical_ctx.get().get("base_case_value"), current().unit)} if _canonical_ctx.get().get("base_case_value") is not None else {**c, "value": _tx("Not quantified")}
         fixed = _canonical_card_value(c.get("label"), c.get("value"))
         if fixed is not None:
             c = {**c, "value": fixed}
         cards.append(c)
     if not cards:
         return ""
-    if current().language == "en" and _canonical_ctx.get().get("expected_value") is None:
-        cards = [{**c, "emphasis": "conservative base case" in str(c.get("label", "")).lower()} for c in cards]
+    if foreign() and _canonical_ctx.get().get("expected_value") is None:
+        cards = [{**c, "emphasis": _tx("Conservative base case").lower() in str(c.get("label", "")).lower()} for c in cards]
         cards.sort(key=lambda c: not c["emphasis"])
     n = max(1, min(len(cards), 4))
     cells = []
@@ -1726,14 +1741,14 @@ def _cover(report, derived):
     div, unit_lab, dec = scale or (1.0, current().unit, 0)
     hv = cover.get("headline_value")  # scenario expected value (AI-weighted)
     bcv = cover.get("base_case_value")  # conservative base case (DCF/EVA-based)
-    if current().language == "en" and _canonical_ctx.get().get("expected_value") is None:
+    if foreign() and _canonical_ctx.get().get("expected_value") is None:
         hv = None
     rng = derived.get("range")
     industry = _display_industry(meta)
     # DK/SE/NO/DE source classifications are already English; only label Finnish ones.
-    if current().language == "en" and industry and not meta.get("industry_display_en") \
+    if foreign() and industry and not meta.get("industry_display_en") \
             and current().country not in SOURCE_VERIFIED_COUNTRIES:
-        industry = "Source classification: " + industry
+        industry = _tx("Source classification: ") + industry
 
     # Cover hierarchy (2026-08-04, CEO decision): the scenario expected value
     # is the hero. It is still labeled as resting on AI-authored, editable
@@ -1753,10 +1768,10 @@ def _cover(report, derived):
         note = (_t('Konservatiivinen perusskenaario ei tue positiivista omistaja-arvoa. Mahdollinen arvo on optio- tai strategista arvoa — arvoa, joka perustuu epävarman tulevaisuuden mahdollisuuden toteutumiseen, ei nykyiseen kassavirtaan. Se kuvataan skenaarioissa eikä esitetä yrityksen arvona.'))
     else:
         note = (_t('Skenaarioiden todennäköisyyksillä painotettu odotusarvo. Todennäköisyydet ovat AI:n muodostamia, muokattavia oletuksia. Konservatiivinen perusskenaario ja haarukan ääripäät esitetään alla.'))
-    if current().language == "en" and hv is None and bcv not in (None, ""):
-        note = "The conservative base case is shown. Scenario expected value and range are not quantified because the required scenario prices are unavailable."
+    if foreign() and hv is None and bcv not in (None, ""):
+        note = _tx("The conservative base case is shown. Scenario expected value and range are not quantified because the required scenario prices are unavailable.")
         if _canonical_ctx.get().get("range_low") is not None:
-            note = "The conservative base case is shown. Scenario expected value is not quantified because complete probability assumptions are unavailable."
+            note = _tx("The conservative base case is shown. Scenario expected value is not quantified because complete probability assumptions are unavailable.")
     # downside/upside bridge: show WHY the expected value differs from the base
     bridge_html = ""
     scen = _scenario_values(report)
@@ -1786,7 +1801,7 @@ def _cover(report, derived):
     )
     if meta.get("is_sample_report"):
         band += '<div style="background:var(--green-soft);padding:2mm 15mm;font-size:8pt;font-weight:700">' + _esc(_t("Esimerkkiraportti")) + '</div>'
-    if current().language == "en" and meta.get("publication_status") == "internal_review":
+    if foreign() and meta.get("publication_status") == "internal_review":
         band += '<div style="background:#fff2e8;padding:3mm 15mm;font-size:9pt;font-weight:700">INTERNAL REVIEW DRAFT — publication withheld.<br>Stored forecast requires economic validation; this model value is not approved for valuation use.</div>'
     meta_row = (
         _tf('<div style="margin:0 0 7mm"><div class="lab">Yhtiö</div><div class="co" style="font-size:24pt;line-height:1.15;margin:1mm 0">{0}</div><div class="sub">{1}</div></div><div class="meta" style="grid-template-columns:repeat(2,1fr)"><div><div class="lab">Y-tunnus</div><div class="val">{2}</div></div><div><div class="lab">Raportin päivä</div><div class="val">{3}</div></div></div>', f"{_esc(meta.get('company_name'))}", f'{_esc(industry)}', f"{_esc(meta.get('business_id') or meta.get('y_tunnus'))}", f"{_esc(meta.get('report_date'))}")
@@ -2317,8 +2332,8 @@ def _eva_waterfall_html(report):
     tag = [str(meta.get("company_name") or "").upper()]
     if f.get("wacc_pct") is not None:
         rates = f.get("wacc_pct_by_year") or []
-        if current().language == "en" and current().country != "FI":
-            tag.append(f"Annual WACC {_fmt(min(rates), 2)}–{_fmt(max(rates), 2)} %" if rates else f"Initial WACC {_fmt(f['wacc_pct'], 2)} %")
+        if foreign() and current().country != "FI":
+            tag.append(_tx("Annual WACC {0}–{1} %").format(_fmt(min(rates), 2), _fmt(max(rates), 2)) if rates else _tx("Initial WACC {0} %").format(_fmt(f['wacc_pct'], 2)))
         else:
             tag.append(f"WACC {_fmt(f['wacc_pct'], 1)} %")
     tag.append(unit.upper())
@@ -2331,8 +2346,8 @@ def _eva_waterfall_html(report):
     bridge = _sum_nums_r([f.get("debt"), f.get("cash"), f.get("other")])
     intro = (_t('Sijoitettuun pääomaan lisätään ennustejakson ja terminaalin diskontattu lisäarvo (EVA). ') + (_t('Nettokassa') if bridge >= 0 else _t("Nettovelka"))
              + _t(' siltaa yritysarvon oman pääoman arvoon.'))
-    if current().language == "en" and current().country != "FI":
-        intro = "Invested capital plus discounted source EVA produces enterprise value. Signed financing and other source adjustments bridge enterprise value to equity value."
+    if foreign() and current().country != "FI":
+        intro = _tx("Invested capital plus discounted source EVA produces enterprise value. Signed financing and other source adjustments bridge enterprise value to equity value.")
     note = _t('EVA = NOPLAT − WACC × sijoitettu pääoma.')
     if nh:
         note += _t(' Toteutuneet vuodet nimellisinä, ennustevuodet diskontattuina.')
@@ -2388,10 +2403,10 @@ def _value_flow_html(report, derived):
         delta_num = f"{'+' if delta >= 0 else '−'} {_fmt(abs(delta) / div, dec)} {unit_lab}"
 
     wacc_num = f"{_fmt(vf['wacc_pct'], 1)} %" if vf.get("wacc_pct") is not None else None
-    if current().language == "en":
+    if foreign():
         rates = vf.get("wacc_pct_by_year") or []
         if rates and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in rates):
-            wacc_num = f"{_fmt(min(rates), 2)}–{_fmt(max(rates), 2)} % (annual)"
+            wacc_num = _tx("{0}–{1} % (annual)").format(_fmt(min(rates), 2), _fmt(max(rates), 2))
     ev_num = _fmt_scaled(vf.get("ev_teur"), scale) if vf.get("ev_teur") is not None else None
     equity_num = (_fmt_scaled(vf.get("equity_teur"), scale)
                   if vf.get("equity_teur") is not None else None)
@@ -2406,21 +2421,21 @@ def _value_flow_html(report, derived):
         (_t('Skenaariopainotus'), _t('kolme skenaariota todennäköisyyksin'), scen_num),
         (_t('Odotusarvo'), _t('kannen ja tiivistelmän johtava luku'), exp_num),
     ]
-    if current().language == "en":
+    if foreign():
         if _canonical_ctx.get().get("expected_value") is None:
             steps = steps[:5]
         components = vf.get("bridge_components_teur") or {}
         if components:
             debt_cash = sum(components.get(k, 0) for k in ("interest_bearing_debt", "cash"))
-            bridge_steps = [("− Debt + cash", "Signed source adjustments", _fmt_scaled(debt_cash, scale))]
+            bridge_steps = [(_tx("− Debt + cash"), _tx("Signed source adjustments"), _fmt_scaled(debt_cash, scale))]
             for key, label in (("prev_year_dividends", "Dividend adjustment"),
                                ("associated_market_value", "Associated companies adjustment"),
                                ("minority_market_value", "Minority interests adjustment")):
                 if components.get(key):
-                    bridge_steps.append((label, "Signed source adjustment", _fmt_scaled(components[key], scale)))
+                    bridge_steps.append((_tx(label), _tx("Signed source adjustment"), _fmt_scaled(components[key], scale)))
             steps[3:4] = bridge_steps
         else:
-            steps[3] = ("Equity bridge adjustment", "May include dividends and other adjustments", delta_num)
+            steps[3] = (_tx("Equity bridge adjustment"), _tx("May include dividends and other adjustments"), delta_num)
     box = ('<div style="background:#fff;border:1px solid #D8DED8;padding:8px 10px;'
            'border-radius:2px;break-inside:avoid">'
            '<div style="font-weight:700;font-size:9pt">{t}</div>'
@@ -2493,8 +2508,8 @@ def _ensure_disclaimer(sections, legal="Valuatum Oy"):
     s16 = next((s for s in out if str(s.get("id")) == "16"), None)
     if s16 is None:
         out.append(_disclaimer_section(legal))
-    elif current().language == "en":
-        if "investment advi" not in str(s16).lower():
+    elif foreign():
+        if rules()["advice"] not in str(s16).lower():
             out[out.index(s16)] = {**s16, "blocks": list(s16.get("blocks") or [])
                                   + _disclaimer_section(legal)["blocks"]}
     elif "sijoitusneuvo" not in str(s16).lower():
@@ -2580,6 +2595,24 @@ _SECTION_REF_RE = re.compile(r"\b(osio\w*|section)(\s+)(\d{1,2})\b", re.IGNORECA
 _EN_SECTION_REF_RE = re.compile(r"\b(section(?:s)?)(\s+)(\d{1,2}\b(?:\s*(?:,\s*(?:and\s+)?|and\s+|/\s*|&\s*)\d{1,2}\b)*)", re.IGNORECASE)
 
 
+def _foreign_section_ref_re():
+    """"see section 4 and 9" in the report language (English, Danish, Swedish)."""
+    words = rules()
+    if words is LOCALES["en"]:
+        return _EN_SECTION_REF_RE
+    conj = words["and"]
+    return re.compile(rf"\b({words['section']})(\s+)(\d{{1,2}}\b(?:\s*(?:,\s*(?:{conj}\s+)?|{conj}\s+|/\s*|&\s*)\d{{1,2}}\b)*)",
+                      re.IGNORECASE)
+
+
+def _money_unit_alternatives():
+    """Regex alternatives for the report currency at thousand, million and billion scale."""
+    currency = re.escape(current().currency)
+    words = rules() or LOCALES["en"]
+    m, bn = re.escape(words["m"]), re.escape(words["bn"])
+    return rf"t{currency}|M\s*{currency}|bn\s*{currency}|{m}\s*{currency}|{bn}\s*{currency}"
+
+
 def _resolve_section_refs(sections):
     """Rewrite hard "osio N" cross-references in prose from the prompt's internal
     section-id space to the sequential display numbers the reader actually sees,
@@ -2597,7 +2630,7 @@ def _resolve_section_refs(sections):
     """
     display_by_id = {str(s.get("id")): i for i, s in enumerate(sections, start=1)
                      if isinstance(s, dict) and s.get("id") is not None}
-    if current().language == "en" and "8" in display_by_id:
+    if foreign() and "8" in display_by_id:
         display_by_id.setdefault("7", display_by_id["8"])
 
     def _repl(m):
@@ -2619,7 +2652,7 @@ def _resolve_section_refs(sections):
 
         return re.sub(r"\d{1,2}", number_ref, m.group(3))
 
-    pattern, replace = (_EN_SECTION_REF_RE, _english_repl) if current().language == "en" else (_SECTION_REF_RE, _repl)
+    pattern, replace = (_foreign_section_ref_re(), _english_repl) if foreign() else (_SECTION_REF_RE, _repl)
 
     def resolve_text(text):
         parts, start = [], 0
@@ -2645,7 +2678,7 @@ def _resolve_section_refs(sections):
         for b in sec.get("blocks") or []:
             if isinstance(b, dict) and isinstance(b.get("text"), str):
                 b["text"] = resolve_text(b["text"])
-            if current().language == "en" and isinstance(b, dict):
+            if foreign() and isinstance(b, dict):
                 for field in ("paragraphs", "items", "rows"):
                     if field in b:
                         b[field] = resolve_values(b[field])

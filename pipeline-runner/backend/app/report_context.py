@@ -5,6 +5,63 @@ import re
 
 from . import fiscal_periods
 from valuatum_kit.config import COUNTRIES, CURRENCIES, LANGUAGES
+from .report_i18n import LOCALES
+
+# Words and phrases that make a report read as machine-written, per report language.
+AI_STYLE_PHRASES = {
+    "en": ("delve", "foster", "leverage", "utilize", "facilitate", "empower", "streamline", "robust",
+           "cutting-edge", "paradigm shift", "game changer", "tapestry", "realm", "beacon", "multifaceted",
+           "meticulous", "intricate", "paramount", "transformative", "elevate", "embark", "harness",
+           "ever-evolving", "landscape", "navigate", "seamless", "holistic", "it's worth noting",
+           "it is worth noting", "it is important to note", "at its core", "in today's", "in conclusion",
+           "ultimately", "plays a vital role", "plays a key role", "stands as a testament",
+           "pivotal", "underscores", "highlighting", "showcasing", "a testament to", "key takeaway"),
+    "da": ("dykke ned i", "fremme", "facilitere", "styrke positionen", "strømline", "robust",
+           "banebrydende", "paradigmeskifte", "game changer", "mangefacetteret", "omhyggelig", "afgørende",
+           "transformativ", "begive sig ud på", "landskab", "navigere", "sømløs", "holistisk",
+           "skræddersyet", "det er værd at bemærke", "det er vigtigt at bemærke", "i bund og grund",
+           "i en verden hvor", "i dagens", "afslutningsvis", "samlet set", "alt i alt", "spiller en central rolle",
+           "spiller en afgørende rolle", "vidner om", "understreger", "et vidnesbyrd om", "nøglen til"),
+    "sv": ("dyka ner i", "främja", "facilitera", "stärka positionen", "robust",
+           "banbrytande", "paradigmskifte", "game changer", "mångfacetterad", "noggrann", "avgörande",
+           "transformativ", "ge sig ut på", "landskap", "navigera", "sömlös", "holistisk",
+           "skräddarsydd", "det är värt att notera", "det är viktigt att notera", "i grund och botten",
+           "i en värld där", "i dagens", "sammanfattningsvis", "sammantaget", "allt som allt",
+           "spelar en central roll", "spelar en avgörande roll", "vittnar om", "understryker", "ett bevis på",
+           "nyckeln till"),
+}
+
+
+def style_directive(language):
+    """Plain analyst prose, no AI-assistant wording, formatting or rhythm."""
+    name = LOCALES[language]["name"]
+    return (
+        f"Write the {name} prose like an experienced valuation analyst writing to a business owner, "
+        "not like an AI assistant. Lead each paragraph with the fact or figure, then the cause and the "
+        "consequence for value. Use concrete numbers, years, names and mechanisms from the input; a "
+        "sentence that could be pasted into a report on another company must be cut or made specific. "
+        "Use plain verbs (is, has, rose, fell) and the same term for the same thing throughout. Vary "
+        "sentence length naturally; do not stack short dramatic fragments or repeat one paragraph shape. "
+        "Never use: openers or closers that announce or recap (no summary paragraph at the end of a "
+        "section), rhetorical questions, 'not X but Y' contrasts, colon reveals, sentences that only "
+        "say something is important or notable, trailing clauses that claim significance, vague "
+        "attribution (experts agree, studies show), metaphors, aphorisms, exclamation marks, emoji, "
+        "em dashes (use a comma or a full stop), bold or italics inside sentences, or bullet lists where "
+        "two sentences of prose read better. Write natural, idiomatic " + name + " as a native analyst "
+        "would, never translated-sounding. Do not use these words or phrases: "
+        + "; ".join(AI_STYLE_PHRASES[language]) + ". "
+    )
+
+
+# Words the legacy Finnish template prescribes verbatim, per non-Finnish report language.
+TEMPLATE_WORDS = {
+    "en": {"adjective": "English", "confidence": "Low | Moderate | High", "quality": "Weak | Moderate | Good",
+           "summary": "SUMMARY", "equity_label": "Equity value (expected value) | Scenario expected value | (empty if unavailable)"},
+    "da": {"adjective": "Danish", "confidence": "Lav | Moderat | Høj", "quality": "Svag | Moderat | God",
+           "summary": "RESUMÉ", "equity_label": "Egenkapitalværdi (forventet værdi) | Scenariernes forventede værdi | (tom hvis ikke tilgængelig)"},
+    "sv": {"adjective": "Swedish", "confidence": "Låg | Måttlig | Hög", "quality": "Svag | Måttlig | God",
+           "summary": "SAMMANFATTNING", "equity_label": "Aktievärde (förväntat värde) | Scenariernas förväntade värde | (tomt om ej tillgängligt)"},
+}
 
 
 def has_report_context(input_data=None, params=None):
@@ -33,7 +90,7 @@ def resolve_context(input_data=None, params=None):
     country = params.get("country_code", meta.get("country_code", "FI"))
     currency = params.get("source_currency", meta.get("currency"))
     if not isinstance(language, str) or language not in LANGUAGES:
-        raise ValueError("report_language must be fi or en")
+        raise ValueError("report_language must be one of " + ", ".join(LANGUAGES))
     if not isinstance(country, str) or country not in COUNTRIES:
         raise ValueError("country_code must be one of " + ", ".join(COUNTRIES))
     if currency is None:
@@ -105,38 +162,42 @@ def adapt_template(template, context):
         template = template.replace("yritykset Suomi", "companies in " + context["country_code"])
         template = re.sub(r"`finnish_peer_candidates` on eri lista.*?ulkomaisia\.",
                           "`finnish_peer_candidates` must remain empty for this foreign demo.", template)
-    if language != "en":
+    if language == "fi":
         return template
+    words, rules = TEMPLATE_WORDS[language], LOCALES[language]
+    name, decimal = words["adjective"], "9.5 %" if language == "en" else "9,5 %"
+    pessimistic, conservative, optimistic = rules["scenarios"]
     replacements = {
-        '"language": "fi"': '"language": "en"',
-        "suomenkielinen AI-arvonmääritysraportti": "English-language AI valuation report",
-        "suomenkielisestä AI-arvonmääritysraportista": "English-language AI valuation report",
-        "hyvää, ymmärrettävää suomea": "clear, understandable English",
-        "ymmärrettävää suomea": "understandable English",
-        "Käytä suomalaista lukumuotoilua: 9,5 %": "Use English number formatting: 9.5 %",
-        "Suomalainen lukumuotoilu: 9,5 %": "English number formatting: 9.5 %",
-        '"Matala | Kohtalainen | Korkea"': '"Low | Moderate | High"',
-        '"Heikko | Kohtalainen | Hyvä"': '"Weak | Moderate | Good"',
-        '"Pessimistinen"': '"Pessimistic"',
-        '"Konservatiivinen"': '"Conservative"',
-        '"Optimistinen"': '"Optimistic"',
-        '"TIIVISTELMÄ"': '"SUMMARY"',
+        '"language": "fi"': f'"language": "{language}"',
+        "suomenkielinen AI-arvonmääritysraportti": f"{name}-language AI valuation report",
+        "suomenkielisestä AI-arvonmääritysraportista": f"{name}-language AI valuation report",
+        "hyvää, ymmärrettävää suomea": f"clear, understandable {name}",
+        "ymmärrettävää suomea": f"understandable {name}",
+        "Käytä suomalaista lukumuotoilua: 9,5 %": f"Use {name} number formatting: {decimal}",
+        "Suomalainen lukumuotoilu: 9,5 %": f"{name} number formatting: {decimal}",
+        '"Matala | Kohtalainen | Korkea"': f'"{words["confidence"]}"',
+        '"Heikko | Kohtalainen | Hyvä"': f'"{words["quality"]}"',
+        '"Pessimistinen"': f'"{pessimistic}"',
+        '"Konservatiivinen"': f'"{conservative}"',
+        '"Optimistinen"': f'"{optimistic}"',
+        '"TIIVISTELMÄ"': f'"{words["summary"]}"',
         '"Oman pääoman arvo (odotusarvo) | Skenaarioiden odotusarvo | (tyhjä jos ei määritettävissä)"':
-            '"Equity value (expected value) | Scenario expected value | (empty if unavailable)"',
+            f'"{words["equity_label"]}"',
     }
     for old, new in replacements.items():
         template = template.replace(old, new)
-    # Example amounts use English thousands commas, matching the rendered tables.
-    template = re.sub(r"\b\d{1,3}(?: \d{3})+(?= t[A-Z]{3}\b)", lambda m: m.group(0).replace(" ", ","), template)
+    if language == "en":
+        # Example amounts use English thousands commas, matching the rendered tables.
+        template = re.sub(r"\b\d{1,3}(?: \d{3})+(?= t[A-Z]{3}\b)", lambda m: m.group(0).replace(" ", ","), template)
     template = template.replace("numerot muotoillaan suomalaisiksi automaattisesti renderöinnissä",
                                 "numbers use the selected report locale when rendered")
-    template = re.sub(r'("language"\s*:\s*"en",\s*"meta"\s*:\s*\{)',
-                      lambda m: m.group(0) + '\n    "report_language": "en",'
+    template = re.sub(rf'("language"\s*:\s*"{language}",\s*"meta"\s*:\s*\{{)',
+                      lambda m: m.group(0) + f'\n    "report_language": "{language}",'
                       + f'\n    "country_code": "{context["country_code"]}",'
                       + f'\n    "currency": "{currency}",', template)
     # Remove the numbered instruction that forbids English financial terminology.
     template = re.sub(r"(?m)^35\. Suomenkieliset termit:.*$",
-                      "35. Use plain English financial terminology; explain technical terms on first use.",
+                      f"35. Use plain {name} financial terminology; explain technical terms on first use.",
                       template)
     return template
 
@@ -146,7 +207,17 @@ def system_directive(context):
             and context["currency"] == "EUR":
         return None
     unit, country = context["unit"], context["country_code"]
-    language = "English" if context["report_language"] == "en" else "Finnish"
+    words = LOCALES.get(context["report_language"])
+    language = words["name"] if words else "Finnish"
+    if words:
+        pessimistic, conservative, optimistic = words["scenarios"]
+        style = (f"Use {language} scenario names {pessimistic}, {conservative} and {optimistic} when writing {language}. "
+                 f"Use ({words['source']}: domain) citations and ({words['see']} N) references in {language}. ")
+        numbers = ("Use commas for thousands grouping (15,697,433) and a decimal point for English decimals. "
+                   if context["report_language"] == "en" else
+                   "Use a space for thousands grouping (15 697 433) and a decimal comma (9,5 %). ")
+    else:
+        style = numbers = ""
     return (
         f"You are writing a valuation report in {language}. This per-run locale instruction "
         "takes precedence over conflicting language, example wording, geography and currency "
@@ -155,14 +226,11 @@ def system_directive(context):
         "metadata, headings, cover labels, confidence, data quality, scoring explanations, "
         "scenario names, source descriptions, clarifications/questions and machine_readable "
         "descriptions. Translate every prescribed verbatim phrase and example; never copy "
-        "Finnish prose into an English report. Use English scenario names Pessimistic, "
-        "Conservative and Optimistic when writing English. Use (source: domain) citations "
-        "and (see section N) references in English. "
-        f"Country is {country}; source currency is {context['currency']}; all monetary "
+        f"Finnish prose into {'an' if language == 'English' else 'a'} {language} report. " + style
+        + f"Country is {country}; source currency is {context['currency']}; all monetary "
         f"report inputs and values are thousands of that currency ({unit}), including legacy "
         "keys ending _teur. Preserve supplied numbers; no FX conversion or currency relabelling. "
-        "Use commas for thousands grouping (15,697,433) and a decimal point for English decimals. "
-        "Keep the supplied country and currency in report metadata. Use the supplied company "
+        + numbers + "Keep the supplied country and currency in report metadata. Use the supplied company "
         "identifier (CVR for Denmark, organisation number for Norway or Sweden, register number for Germany, issuer/CIK/ISIN for US), not a fabricated Finnish business ID. "
         "Ground identity, market geography and research in this company and its actual markets. "
         "Do not assume Finnish market size or Finnish peers for foreign companies. "
@@ -171,7 +239,7 @@ def system_directive(context):
            "tax assumption; if absent, state the limitation without inventing tax rates. "
            if country != "FI" else "")
         + "Return one complete valid JSON object. A financial report must state in its "
-        "disclaimer that it is not investment advice. Do not invent forecasts or valuation "
+        "disclaimer" + ("" if language == "English" else f", in {language},") + " that it is not investment advice. Do not invent forecasts or valuation "
         "engine values when absent. Scenario values are not engine values: always estimate "
         "all three scenario equity values and the probability-weighted expected value with the "
         "template's scenario rules (Pessimistic = higher of liquidation value and distressed "
@@ -180,17 +248,21 @@ def system_directive(context):
         "cover.headline_value null when a Conservative value exists. The report recomputes the "
         "Optimistic value from machine_readable.optimistic_assumptions as (continuing value − "
         "realization-year net debt) / (1 + WACC)^n with n = realization_year minus the latest "
-        "actual fiscal year in the input; use that same n in your own text so the figures match."
-    )
+        "actual fiscal year in the input; use that same n in your own text so the figures match. "
+        + (style_directive(context["report_language"]) if words else "")
+    ).strip()
 
 
 def adapt_validator(code, context):
-    if not code or context["report_language"] != "en":
+    words = LOCALES.get(context["report_language"])
+    if not code or not words:
         return code
     # Stored seeded validators have language-specific display-text checks.
-    code = code.replace('"konservatiiv"', '"conservativ"')
-    code = code.replace('"sijoitusneuvo"', '"investment advi"')
-    code = code.replace(r'\(lähde:', r'\(source:')
+    code = code.replace('"konservatiiv"', f'"{words["conservative"]}"')
+    code = code.replace('"sijoitusneuvo"', f'"{words["advice"]}"')
+    code = code.replace(r'\(lähde:', r'\(' + words["source"] + ':')
+    if context["report_language"] != "en":
+        return code
     number_definition = (r'_NUM_RE = re.compile(r"[−-]?(?:\d{1,3}(?:(?:" + _SEP '
                          r'+ r"|,)\d{3})+|\d+)(?:\.\d+)?\s*%?")')
     code = re.sub(r"(?m)^_NUM_RE = re\.compile\(.*$", lambda _: number_definition, code)

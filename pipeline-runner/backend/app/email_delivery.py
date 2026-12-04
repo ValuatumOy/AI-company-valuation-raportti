@@ -64,7 +64,7 @@ def _safe_filename(value: str) -> str:
 
 
 def _report_version(run: dict) -> str:
-    if (run.get("params") or {}).get("report_language") == "en":
+    if (run.get("params") or {}).get("report_language") not in (None, "fi"):
         return "revised report" if run.get("parent_run_id") else "first report"
     return "tarkennettu versio" if run.get("parent_run_id") else "ensimmäinen versio"
 
@@ -254,7 +254,7 @@ async def send_report_ready(rid: str) -> dict:
         f"Hei,\n\n{company} -arvonmääritysraportin {version} on valmis. "
         f"Raportti on tämän viestin liitteenä.{link_text}\n\nYstävällisin terveisin,\nValuatum"
     )
-    if (run.get("params") or {}).get("report_language") == "en":
+    if (run.get("params") or {}).get("report_language") not in (None, "fi"):
         subject = f"Valuation report ready: {company}"
         link_text = f"\n\nOpen your report and review the assumptions: {link}" if link else ""
         text_body = f"Hello,\n\nYour {version} for {company} is ready and attached.{link_text}\n\nValuatum"
@@ -326,7 +326,7 @@ async def send_forecast_ready(rid: str) -> dict:
         "Voit myös jatkaa suoraan meidän ennusteillamme.\n\n"
         "Ystävällisin terveisin,\nValuatum"
     )
-    if (run.get("params") or {}).get("report_language") == "en":
+    if (run.get("params") or {}).get("report_language") not in (None, "fi"):
         subject = f"Review your valuation forecasts: {company}"
         text_body = (f"Hello,\n\nBefore we create your valuation report for {company}, review "
                      f"or edit the revenue and EBIT forecasts: {link}\n\n"
@@ -444,7 +444,7 @@ async def send_forecast_import_failed(rid: str, cells: list[dict],
         "<p>Ystävällisin terveisin,<br>Valuatum</p>"
     )
 
-    if (run.get("params") or {}).get("report_language") == "en":
+    if (run.get("params") or {}).get("report_language") not in (None, "fi"):
         subject = f"Forecast changes could not be applied: {company}"
         years = "; ".join(line.replace("Liikevaihto", "Revenue") for line in year_lines)
         detail = f"The model did not retain the proposed values for: {years}." if years else "The forecast import could not be completed."

@@ -10,7 +10,7 @@ engine's own given outputs (cumulative_discounted_fcff, equity_value_before_
 floor) rather than re-derived from formula. This guarantees the center cell
 of each matrix reproduces the reported base-case equity value exactly.
 """
-from .report_i18n import t as _t, tf as _tf, localized_input, current, number
+from .report_i18n import decimal_comma, t as _t, tf as _tf, localized_input, current, number
 import math
 
 _WACC_STEPS_PP = [-2.0, -1.0, 0.0, 1.0, 2.0]
@@ -27,7 +27,7 @@ def _fmt_pct(v):
     s = f"{v:.1f}"
     if s.endswith(".0"):
         s = s[:-2]
-    return (s if current().language == "en" else s.replace(".", ",")) + " %"
+    return (s if not decimal_comma() else s.replace(".", ",")) + " %"
 
 
 def _fmt_teur(v):

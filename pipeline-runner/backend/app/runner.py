@@ -269,8 +269,8 @@ async def _execute_stage(stage, context, run_input_data, identifier, params,
                 spec = ORDER_COUNTRIES.get(locale["country_code"])
                 if spec:
                     require_country_orders(locale["country_code"])
-                    if locale["currency"] not in spec["currencies"] or locale["report_language"] != "en":
-                        raise ValueError(f"Automatic {SOURCES[locale['country_code']][2]} reports require English and verified source currency")
+                    if locale["currency"] not in spec["currencies"] or locale["report_language"] not in spec["languages"]:
+                        raise ValueError(f"Automatic {SOURCES[locale['country_code']][2]} reports require a supported report language and verified source currency")
                 if locale["country_code"] not in {"FI", *ORDER_COUNTRIES} or (locale["country_code"] == "FI" and locale["currency"] != "EUR"):
                     raise ValueError("Foreign demos require supplied normalized input_data; "
                                      "automatic Finland export is disabled")
