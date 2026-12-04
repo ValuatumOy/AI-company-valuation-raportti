@@ -123,6 +123,7 @@ def test_persisted_writer_and_enrichment_adapt_all_explicit_locale_conflicts():
                       '"Heikko | Kohtalainen | Hyvä"', "tEUR", "M€"):
         assert forbidden not in template
     assert '"language": "en"' in template
+    assert "Use English number formatting: 9.5 %, 1,598 tDKK, 4,300 tDKK" in template
     assert '"country_code": "DK"' in template
     assert '"currency": "DKK"' in template
     assert '"Low | Moderate | High"' in template

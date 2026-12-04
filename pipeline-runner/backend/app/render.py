@@ -1047,7 +1047,7 @@ def _restatement_patterns():
     expected = re.compile(rf"(\bexpected\s+value\b[^.;]{{0,70}}?)({number})\s*({unit})", re.I)
     value_range = re.compile(
         rf"(?P<prefix>\b(?:valuation\s+range|equity(?:\s+value)?\s+range|"
-        rf"scenario\s+(?:equity(?:\s+value)?|valuation)\s+range)\b[^.;]{{0,50}}?)"
+        rf"scenario\s+(?:equity(?:\s+value)?|valuation)\s+range|range\s+of)\b[^.;]{{0,50}}?)"
         rf"(?P<low>{number})\s*(?:(?P<low_unit>{unit})\s*)?[–-]\s*"
         rf"(?P<high>{number})\s*(?P<unit>{unit})", re.I)
     term = rf"\d{{1,3}}\s*%\s*[×x*]\s*{number}\s*{unit}"

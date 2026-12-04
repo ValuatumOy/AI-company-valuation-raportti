@@ -603,6 +603,16 @@ def test_english_headings_keep_schema_words_and_local_id_label():
         assert t("Business ID") == "Org. no."
 
 
+def test_english_summary_range_of_is_synced_to_scenarios():
+    text = "The scenario expected value is 14 042 239 tDKK across a range of 3 006 092–20 112 802 tDKK."
+    report = {"sections": [{"id": "1", "blocks": [{"type": "paragraph", "text": text}]}]}
+    with report_context(_input("DKK", "DK")):
+        render._fix_restated_figures(report, {"expected_value": 13710100,
+                                              "range_low": 3006092, "range_high": 18452112})
+    text = report["sections"][0]["blocks"][0]["text"]
+    assert "18,452,112 tDKK" in text and "13,710,100 tDKK" in text and "20 112 802" not in text
+
+
 def test_unit_only_table_caption_is_not_a_heading():
     html = render._render_table(["A", "B"], [["x", 1]], title=None, unit="tDKK")
     assert '<h4 class="blk">' not in html and "(tDKK)" in html

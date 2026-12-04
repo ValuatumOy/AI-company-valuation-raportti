@@ -113,8 +113,8 @@ def adapt_template(template, context):
         "suomenkielisestä AI-arvonmääritysraportista": "English-language AI valuation report",
         "hyvää, ymmärrettävää suomea": "clear, understandable English",
         "ymmärrettävää suomea": "understandable English",
-        "Käytä suomalaista lukumuotoilua: 9,5 %": "Use English decimal formatting: 9.5 %",
-        "Suomalainen lukumuotoilu: 9,5 %": "English decimal formatting: 9.5 %",
+        "Käytä suomalaista lukumuotoilua: 9,5 %": "Use English number formatting: 9.5 %",
+        "Suomalainen lukumuotoilu: 9,5 %": "English number formatting: 9.5 %",
         '"Matala | Kohtalainen | Korkea"': '"Low | Moderate | High"',
         '"Heikko | Kohtalainen | Hyvä"': '"Weak | Moderate | Good"',
         '"Pessimistinen"': '"Pessimistic"',
@@ -126,6 +126,8 @@ def adapt_template(template, context):
     }
     for old, new in replacements.items():
         template = template.replace(old, new)
+    # Example amounts use English thousands commas, matching the rendered tables.
+    template = re.sub(r"\b\d{1,3}(?: \d{3})+(?= t[A-Z]{3}\b)", lambda m: m.group(0).replace(" ", ","), template)
     template = template.replace("numerot muotoillaan suomalaisiksi automaattisesti renderöinnissä",
                                 "numbers use the selected report locale when rendered")
     template = re.sub(r'("language"\s*:\s*"en",\s*"meta"\s*:\s*\{)',
@@ -159,7 +161,7 @@ def system_directive(context):
         f"Country is {country}; source currency is {context['currency']}; all monetary "
         f"report inputs and values are thousands of that currency ({unit}), including legacy "
         "keys ending _teur. Preserve supplied numbers; no FX conversion or currency relabelling. "
-        "Use spaces for thousands grouping and a decimal point for English decimals. "
+        "Use commas for thousands grouping (15,697,433) and a decimal point for English decimals. "
         "Keep the supplied country and currency in report metadata. Use the supplied company "
         "identifier (CVR for Denmark, organisation number for Norway or Sweden, register number for Germany, issuer/CIK/ISIN for US), not a fabricated Finnish business ID. "
         "Ground identity, market geography and research in this company and its actual markets. "
@@ -175,7 +177,10 @@ def system_directive(context):
         "template's scenario rules (Pessimistic = higher of liquidation value and distressed "
         "going-concern sale value from the supplied balance sheet; Optimistic from explicit "
         "assumptions). Never leave machine_readable.scenarios values, expected_value.value or "
-        "cover.headline_value null when a Conservative value exists."
+        "cover.headline_value null when a Conservative value exists. The report recomputes the "
+        "Optimistic value from machine_readable.optimistic_assumptions as (continuing value − "
+        "realization-year net debt) / (1 + WACC)^n with n = realization_year minus the latest "
+        "actual fiscal year in the input; use that same n in your own text so the figures match."
     )
 
 
