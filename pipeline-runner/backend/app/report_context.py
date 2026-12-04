@@ -37,8 +37,11 @@ def style_directive(language):
     name = LOCALES[language]["name"]
     return (
         f"Write the {name} prose like an experienced valuation analyst writing to a business owner, "
-        "not like an AI assistant. Lead each paragraph with the fact or figure, then the cause and the "
-        "consequence for value. Use concrete numbers, years, names and mechanisms from the input; a "
+        "not like an AI assistant. Put the key fact or figure in the first sentence of a paragraph, "
+        "written as a normal sentence with a subject; never start a sentence with a bare number or "
+        "amount, and do not open consecutive paragraphs the same way. Then give the cause and the "
+        "consequence for value. Put a citation and a section reference in one parenthesis "
+        f"({LOCALES[language]['source']}: domain; {LOCALES[language]['see']} N). " + TERMS.get(language, "") + "Use concrete numbers, years, names and mechanisms from the input; a "
         "sentence that could be pasted into a report on another company must be cut or made specific. "
         "Use plain verbs (is, has, rose, fell) and the same term for the same thing throughout. Vary "
         "sentence length naturally; do not stack short dramatic fragments or repeat one paragraph shape. "
@@ -52,6 +55,13 @@ def style_directive(language):
         + "; ".join(AI_STYLE_PHRASES[language]) + ". "
     )
 
+
+TERMS = {
+    "da": "Use Danish valuation terms: egenkapitalværdi, virksomhedsværdi, basisscenarie, forventet værdi. "
+          "Never use Finnish words or Finnish calques such as perusscenarie or ejerværdi. ",
+    "sv": "Use Swedish valuation terms: aktievärde, företagsvärde, basscenario, förväntat värde. "
+          "Never use Finnish words or Finnish calques such as perusscenario or ägarvärde. ",
+}
 
 # Words the legacy Finnish template prescribes verbatim, per non-Finnish report language.
 TEMPLATE_WORDS = {

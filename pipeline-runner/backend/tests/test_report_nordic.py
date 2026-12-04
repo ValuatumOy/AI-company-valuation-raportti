@@ -139,3 +139,21 @@ def test_foreign_prose_drops_em_dashes():
     report["sections"][0]["blocks"] = [{"type": "paragraph", "text": "Omsætningen steg 5 % — drevet af nye butikker."}]
     text = render.render_html(report)
     assert "Omsætningen steg 5 %, drevet af nye butikker." in text
+
+
+def test_unspaced_em_dash_pairs_become_commas():
+    report = assemble.assemble(_run())
+    report["sections"][0]["blocks"] = [{"type": "paragraph", "text": "All figures in this report—forecasts and ratios—are estimates. Empty: —"}]
+    text = render.render_html(report)
+    assert "All figures in this report, forecasts and ratios, are estimates. Empty: —" in text
+
+
+def test_finnish_calques_and_stacked_asides_are_cleaned():
+    report = assemble.assemble(_run("SEK", "SE", "sv"))
+    report["sections"][0]["blocks"] = [
+        {"type": "paragraph", "text": "Perusscenariot ger ett ägarvärde på 302 tSEK (källa: example.com) (se avsnitt 9)."},
+        {"type": "table", "columns": ["Källa"], "rows": [["https://example.com/report"]]},
+    ]
+    text = render.render_html(report)
+    assert "Basscenariot ger ett aktievärde på" in text
+    assert 'href="https://example.com/report">example.com</a>; se <a href="#sec-5" class="secref">avsnitt 5</a>)' in text

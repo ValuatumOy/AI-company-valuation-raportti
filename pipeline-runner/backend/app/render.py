@@ -192,10 +192,27 @@ def _clean(s):
     for pat, repl in _SCHEMA_TOKENS:
         s = pat.sub(lambda m, r=_t(repl): m.group(0) if en and "_" not in m.group(0) else r, s)
     # Em dashes between words read as machine-written prose in the non-Finnish reports.
-    return _defloor(s) if current().language == "fi" else _EM_DASH_RE.sub(", ", s)
+    if current().language == "fi":
+        return _defloor(s)
+    for pattern, repl in _CALQUES.get(current().language, ()):
+        s = pattern.sub(lambda m, r=repl: _same_case(m.group(0), r + m.group(1)), s)
+    return _PAREN_PAIR_RE.sub("; ", _EM_DASH_RE.sub(", ", s))
 
 
-_EM_DASH_RE = re.compile(r"\s+—\s+")
+# Finnish calques the writer sometimes carries into Danish and Swedish prose.
+_CALQUES = {
+    "da": ((re.compile(r"\bperus(scenari\w*)", re.I), "basis"), (re.compile(r"\bejerværdi(\w*)", re.I), "egenkapitalværdi")),
+    "sv": ((re.compile(r"\bperus(scenari\w*)", re.I), "bas"), (re.compile(r"\bägarvärde(\w*)", re.I), "aktievärde")),
+}
+# "(source: x) (see section 4)" reads as two stacked asides; join them in one parenthesis.
+_PAREN_PAIR_RE = re.compile(r"\)\s+\((?=(?:see|se)\s)", re.I)
+
+
+def _same_case(original, replacement):
+    return replacement[:1].upper() + replacement[1:] if original[:1].isupper() else replacement
+
+
+_EM_DASH_RE = re.compile(r"(?<=[\w)%])\s*—\s*(?=[\w(])")
 
 
 def _esc(s):
@@ -220,7 +237,7 @@ _report_scale_ctx: ContextVar[tuple] = ContextVar("_report_scale_ctx",
 # single source of truth for the two numbers the model restates most often
 # and most often gets wrong (2026-08-11 Smartly run).
 _canonical_ctx: ContextVar[dict] = ContextVar("_canonical_ctx", default={})
-_SOURCE_CITE_RE = re.compile(r"\((?:lähde|source|kilde|källa):\s*([a-zA-Z0-9][\w.-]*\.[a-zA-Z]{2,})((?:\s*,\s*[^)]*)?)\)")
+_SOURCE_CITE_RE = re.compile(r"\((?:lähde|source|kilde|källa):\s*([a-zA-Z0-9][\w.-]*\.[a-zA-Z]{2,})((?:\s*[,;]\s*[^)]*)?)\)")
 
 
 def _linkify_citation(m):
