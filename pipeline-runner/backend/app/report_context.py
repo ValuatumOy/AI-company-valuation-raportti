@@ -170,7 +170,12 @@ def system_directive(context):
            if country != "FI" else "")
         + "Return one complete valid JSON object. A financial report must state in its "
         "disclaimer that it is not investment advice. Do not invent forecasts or valuation "
-        "engine values when absent."
+        "engine values when absent. Scenario values are not engine values: always estimate "
+        "all three scenario equity values and the probability-weighted expected value with the "
+        "template's scenario rules (Pessimistic = higher of liquidation value and distressed "
+        "going-concern sale value from the supplied balance sheet; Optimistic from explicit "
+        "assumptions). Never leave machine_readable.scenarios values, expected_value.value or "
+        "cover.headline_value null when a Conservative value exists."
     )
 
 

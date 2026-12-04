@@ -590,3 +590,19 @@ def test_foreign_large_cap_eva_year_table_scales_source_currency_without_fx():
     table = next(b for s in report["sections"] for b in s["blocks"] if b.get("table_id") == "deterministic_eva_years")
     assert table["unit"] == "bn USD"
     assert table["rows"][0][1:3] == ["264.00", "384.00"]
+
+
+def test_english_headings_keep_schema_words_and_local_id_label():
+    from app.report_i18n import t
+    with report_context(_input("DKK", "DK")):
+        assert render._clean("COMPANY BUSINESS PROFILE") == "COMPANY BUSINESS PROFILE"
+        assert render._clean("Source register") == "Source register"
+        assert "market_signals" not in render._clean("market_signals were empty")
+        assert t("Business ID") == "CVR"
+    with report_context(_input("SEK", "SE")):
+        assert t("Business ID") == "Org. no."
+
+
+def test_unit_only_table_caption_is_not_a_heading():
+    html = render._render_table(["A", "B"], [["x", 1]], title=None, unit="tDKK")
+    assert '<h4 class="blk">' not in html and "(tDKK)" in html

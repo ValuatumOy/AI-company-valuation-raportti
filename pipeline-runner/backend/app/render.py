@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 
 from .runner import APPENDIX_SECTION_IDS, SECTION_ORDER
-from valuatum_kit.config import CURRENCIES
+from valuatum_kit.config import CURRENCIES, SOURCE_VERIFIED_COUNTRIES
 
 _CURRENCY_RE = "|".join(CURRENCIES)
 
@@ -185,8 +185,11 @@ def _clean(s):
     s = _PLACEHOLDER_RE.sub("", s)
     s = _INPUT_TOK.sub(lambda m: "financial statement data" if current().language == "en" else "tilinpäätösdata" + m.group(1), s)
     s = _ENRICH_TOK.sub(_enrichment_phrase, s)
+    # English prose and headings use these words naturally ("BUSINESS PROFILE");
+    # only rewrite raw field names there.
+    en = current().language == "en"
     for pat, repl in _SCHEMA_TOKENS:
-        s = pat.sub(_t(repl), s)
+        s = pat.sub(lambda m, r=_t(repl): m.group(0) if en and "_" not in m.group(0) else r, s)
     return _defloor(s) if current().language == "fi" else s
 
 
@@ -1539,9 +1542,11 @@ def _render_table(columns, rows, title=None, unit=None):
     columns, rows = _coerce_table_rows(columns, rows)
     columns, rows = _insert_year_gap_cols(columns, rows)
     cap = ""
-    if title or unit:
+    if title:
         u = f' <span class="muted">({_esc(unit)})</span>' if unit else ""
         cap = f'<h4 class="blk">{_esc(title)}{u}</h4>'
+    elif unit:  # title deduped against the heading above: the unit is a note, not a heading
+        cap = f'<p class="muted" style="font-size:7.6pt;margin:0 0 4px">({_esc(unit)})</p>'
     wide = " wide" if isinstance(columns, list) and len(columns) >= 7 else ""
     aligns = _col_aligns(columns, rows)
 
@@ -1725,7 +1730,9 @@ def _cover(report, derived):
         hv = None
     rng = derived.get("range")
     industry = _display_industry(meta)
-    if current().language == "en" and industry and not meta.get("industry_display_en"):
+    # DK/SE/NO/DE source classifications are already English; only label Finnish ones.
+    if current().language == "en" and industry and not meta.get("industry_display_en") \
+            and current().country not in SOURCE_VERIFIED_COUNTRIES:
         industry = "Source classification: " + industry
 
     # Cover hierarchy (2026-08-04, CEO decision): the scenario expected value

@@ -136,7 +136,8 @@ def test_persisted_writer_and_enrichment_adapt_all_explicit_locale_conflicts():
     assert "Suomen-markkinan" not in enrichment
     directive = report_context.system_directive(context)
     for scope in ("metadata", "scoring", "clarifications", "machine_readable",
-                  "Finnish corporate tax", "Translate every prescribed verbatim phrase"):
+                  "Finnish corporate tax", "Translate every prescribed verbatim phrase",
+                  "always estimate all three scenario equity values"):
         assert scope in directive
 
 

@@ -95,7 +95,8 @@ def t(text):
     ctx = current()
     out = EN.get(text, text) if ctx.language == "en" else text
     if ctx.country != "FI":
-        out = out.replace("Business ID", "Company identifier").replace("Y-tunnus", "Yhtiön tunniste")
+        label = {"DK": "CVR", "SE": "Org. no.", "NO": "Org. no."}.get(ctx.country, "Company identifier")
+        out = out.replace("Business ID", label).replace("Y-tunnus", "Yhtiön tunniste")
     out = out.replace("tEUR", ctx.unit)
     if ctx.currency != "EUR" or ctx.language == "en":
         out = out.replace("mrd. €", "bn " + ctx.currency).replace("M€", "M " + ctx.currency)
